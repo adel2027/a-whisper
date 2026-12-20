@@ -15,26 +15,25 @@ jobs:
       - name: Check out
         uses: actions/checkout@v4
 
-      - name: Unpack the source
+      - name: Unpack the source and find the proof script
         shell: pwsh
         run: |
           $zip = Get-ChildItem -Filter '*.zip' | Select-Object -First 1
           if (-not $zip) { throw 'no source zip in the repo' }
+          Write-Host "zip: $($zip.Name) $([math]::Round($zip.Length/1MB,2)) MB"
           Expand-Archive -Path $zip.FullName -DestinationPath "$env:GITHUB_WORKSPACE\src" -Force
-          # The zip has no top-level folder, so the source is the extract
-          # directory itself; fall back to a single nested folder if one exists.
-          $src = "$env:GITHUB_WORKSPACE\src"
-          if (-not (Test-Path (Join-Path $src 'scripts\verify-feed.ps1'))) {
-            $cand = Get-ChildItem $src -Directory |
-              Where-Object { Test-Path (Join-Path $_.FullName 'scripts\verify-feed.ps1') } |
-              Select-Object -First 1
-            if ($cand) { $src = $cand.FullName }
+          $script = Get-ChildItem "$env:GITHUB_WORKSPACE\src" -Recurse -Filter 'verify-feed.ps1' -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $script) {
+            $top = (Get-ChildItem "$env:GITHUB_WORKSPACE\src" -Force | Select-Object -ExpandProperty Name) -join ', '
+            $sc = (Get-ChildItem "$env:GITHUB_WORKSPACE\src\scripts" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ', '
+            throw "verify-feed.ps1 is not inside the source zip. Top level: $top. scripts: $sc"
           }
-          if (-not (Test-Path (Join-Path $src 'scripts\verify-feed.ps1'))) {
-            throw "source tree not found. Top level: $((Get-ChildItem $src -Force | Select-Object -ExpandProperty Name) -join ', ')"
-          }
-          Write-Host "SRC=$src"
-          Write-Output "SRC=$src" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $root = $script.Directory.Parent.FullName
+          Write-Host "SRC=$root"
+          Write-Host "script=$($script.FullName)"
+          Write-Output "SRC=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Output "PROOF=$($script.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Install the old build, watch it update itself, publish the captures
         shell: pwsh
@@ -43,7 +42,7 @@ jobs:
           UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN }}
         run: |
           Set-Location "$env:SRC"
-          pwsh -NoProfile -File scripts/verify-feed.ps1
+          pwsh -NoProfile -File "$env:PROOF"
 
       - name: Keep the captures on the run
         if: always()
