@@ -106,16 +106,49 @@ function Shot([string]$name) {
 }
 Shot 'windows-v1-running.png'
 
-Step "Waiting for the app to offer v$newVersion from the public feed"
+Step "Asking the app to check for updates"
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 $rootEl = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][int64]$handle)
+
+# This older build does not check on its own, so press its own update button
+# first. Anything whose name mentions checking for updates counts.
+function Find-ByNameLike([string]$pattern) {
+  $all = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+    [System.Windows.Automation.Condition]::TrueCondition)
+  foreach ($e in $all) {
+    $n = $e.Current.Name
+    if ($n -and $n -match $pattern) { return $e }
+  }
+  return $null
+}
+function Invoke-Check {
+  $btn = Find-ByNameLike 'Check for updates'
+  if (-not $btn) { Write-Host '  no update button visible'; return $false }
+  try {
+    $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Write-Host "  pressed: $($btn.Current.Name)"
+    return $true
+  } catch {
+    # some footers expose it as clickable text rather than a button
+    try { $btn.SetFocus(); [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]0) | Out-Null } catch {}
+    Write-Host "  could not invoke '$($btn.Current.Name)'"
+    return $false
+  }
+}
+[void](Invoke-Check)
+
+Step "Waiting for the app to offer v$newVersion from the public feed"
 $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Update available')
 $chip = $null
-$end = (Get-Date).AddSeconds(300)
+$end = (Get-Date).AddSeconds(240)
+$nextNudge = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $end -and -not $chip) {
   $chip = $rootEl.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
-  if (-not $chip) { Start-Sleep -Seconds 3 }
+  if (-not $chip) {
+    if ((Get-Date) -ge $nextNudge) { [void](Invoke-Check); $nextNudge = (Get-Date).AddSeconds(60) }
+    Start-Sleep -Seconds 3
+  }
 }
 if (-not $chip) {
   Shot 'windows-v1-no-notice.png'
