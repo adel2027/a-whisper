@@ -1,0 +1,120 @@
+# Proves the in-app updater on real Windows, in two steps because the feed
+# release has to exist between them:
+#
+#   mode=build   builds this version (v1) and the next patch version (v2), both
+#                signed, and uploads both installers with v2's latest.json.
+#   mode=verify  installs v1, launches it, and watches it find and install the
+#                v2 that was published to the feed, then checks the installed
+#                version changed.
+#
+# Publishing v2 to the public feed is done by hand from the browser, so no
+# cross-repo token exists on the account.
+name: Update proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "build = build v1 and v2; verify = install v1 and let it update itself"
+        type: choice
+        options: [build, verify]
+        default: build
+
+env:
+  SOURCE_ZIP: a-whisper-src.zip
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  FEED_REPO: adel2027/a-whisper-updates
+
+jobs:
+  build:
+    if: inputs.mode == 'build'
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prepare the source tree
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path "src-tauri") { $dir = "$env:GITHUB_WORKSPACE" }
+          elseif (Test-Path $env:SOURCE_ZIP) {
+            $dir = Join-Path $env:GITHUB_WORKSPACE "src"
+            Expand-Archive -Path $env:SOURCE_ZIP -DestinationPath $dir -Force
+          } else { throw "no source" }
+          "BUILD_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          key: windows-x64
+      - uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+      - name: Build v1 and v2
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: pwsh -NoProfile -File "$env:BUILD_DIR\scripts\update-proof.ps1" -Mode build
+      - name: Upload v1
+        uses: actions/upload-artifact@v7
+        with:
+          name: a-whisper-v1
+          path: |
+            ${{ runner.temp }}/*v1-*.exe
+          if-no-files-found: error
+      - name: Upload v2
+        uses: actions/upload-artifact@v7
+        with:
+          name: a-whisper-v2
+          path: |
+            ${{ runner.temp }}/*v2-*.exe
+            ${{ runner.temp }}/latest.json
+          if-no-files-found: error
+
+  verify:
+    if: inputs.mode == 'verify'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prepare the source tree
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path "src-tauri") { $dir = "$env:GITHUB_WORKSPACE" }
+          elseif (Test-Path $env:SOURCE_ZIP) {
+            $dir = Join-Path $env:GITHUB_WORKSPACE "src"
+            Expand-Archive -Path $env:SOURCE_ZIP -DestinationPath $dir -Force
+          } else { throw "no source" }
+          "BUILD_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Fetch the v1 installer from the last build run
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $run = gh run list --repo "${{ github.repository }}" --workflow update-proof.yml --limit 20 --json databaseId,conclusion,createdAt |
+            ConvertFrom-Json | Where-Object { $_.conclusion -eq 'success' } | Select-Object -First 1
+          if (-not $run) { throw 'no successful build run found' }
+          Write-Host "Downloading a-whisper-v1 from run $($run.databaseId)"
+          gh run download $run.databaseId --repo "${{ github.repository }}" --name a-whisper-v1 --dir "$env:RUNNER_TEMP"
+          Get-ChildItem "$env:RUNNER_TEMP" | ForEach-Object { Write-Host "  $($_.Name)" }
+      - name: Install v1 and watch it update itself
+        shell: pwsh
+        env:
+          OLD_VERSION: ${{ vars.OLD_VERSION }}
+          NEW_VERSION: ${{ vars.NEW_VERSION }}
+        run: pwsh -NoProfile -File "$env:BUILD_DIR\scripts\update-proof.ps1" -Mode verify
+      - name: Upload the proof
+        uses: actions/upload-artifact@v7
+        with:
+          name: update-proof
+          path: ${{ env.BUILD_DIR }}/smoke/*.png
+          if-no-files-found: warn
