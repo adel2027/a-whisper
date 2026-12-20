@@ -21,9 +21,20 @@ jobs:
           $zip = Get-ChildItem -Filter '*.zip' | Select-Object -First 1
           if (-not $zip) { throw 'no source zip in the repo' }
           Expand-Archive -Path $zip.FullName -DestinationPath "$env:GITHUB_WORKSPACE\src" -Force
-          $root = Get-ChildItem "$env:GITHUB_WORKSPACE\src" -Directory | Select-Object -First 1
-          Write-Host "SRC=$($root.FullName)"
-          Write-Output "SRC=$($root.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # The zip has no top-level folder, so the source is the extract
+          # directory itself; fall back to a single nested folder if one exists.
+          $src = "$env:GITHUB_WORKSPACE\src"
+          if (-not (Test-Path (Join-Path $src 'scripts\verify-feed.ps1'))) {
+            $cand = Get-ChildItem $src -Directory |
+              Where-Object { Test-Path (Join-Path $_.FullName 'scripts\verify-feed.ps1') } |
+              Select-Object -First 1
+            if ($cand) { $src = $cand.FullName }
+          }
+          if (-not (Test-Path (Join-Path $src 'scripts\verify-feed.ps1'))) {
+            throw "source tree not found. Top level: $((Get-ChildItem $src -Force | Select-Object -ExpandProperty Name) -join ', ')"
+          }
+          Write-Host "SRC=$src"
+          Write-Output "SRC=$src" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Install the old build, watch it update itself, publish the captures
         shell: pwsh
