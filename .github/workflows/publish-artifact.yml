@@ -1,0 +1,67 @@
+# Moves an already-built installer from this repo's Actions artifacts into the
+# public update feed, without rebuilding anything. Used to publish the 0.10.4
+# proof build so an installed copy can update itself to the next release.
+name: Publish artifact to feed
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact:
+        description: 'Artifact name to publish (e.g. a-whisper-v2)'
+        required: true
+        default: 'a-whisper-v2'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Publish the artifact to the feed
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN }}
+          ARTIFACT: ${{ inputs.artifact }}
+          FEED: adel2027/a-whisper-updates
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $gh = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; 'X-GitHub-Api-Version' = '2022-11-28'; Accept = 'application/vnd.github+json' }
+          $list = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts?name=$($env:ARTIFACT)&per_page=30" -Headers $gh
+          $art = $list.artifacts | Where-Object { -not $_.expired } | Sort-Object created_at -Descending | Select-Object -First 1
+          if (-not $art) { throw "no artifact named $($env:ARTIFACT)" }
+          Write-Host "using $($art.name) from run $($art.workflow_run.id), $([math]::Round($art.size_in_bytes/1MB,1)) MB"
+
+          $zip = Join-Path $env:RUNNER_TEMP 'art.zip'
+          Invoke-WebRequest -Uri $art.archive_download_url -Headers $gh -OutFile $zip
+          $dir = Join-Path $env:RUNNER_TEMP 'art'
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          Get-ChildItem $dir -Recurse | ForEach-Object { Write-Host "  $($_.FullName)" }
+
+          $exe = Get-ChildItem $dir -Recurse -Filter '*setup*.exe' | Select-Object -First 1
+          if (-not $exe) { throw 'no installer inside the artifact' }
+          $manifestPath = (Get-ChildItem $dir -Recurse -Filter 'latest.json' | Select-Object -First 1).FullName
+          if (-not $manifestPath) { throw 'no latest.json inside the artifact' }
+
+          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+          $version = $manifest.version
+          $url = $manifest.platforms.'windows-x86_64'.url
+          $assetName = [System.IO.Path]::GetFileName(([uri]$url).AbsolutePath)
+          Write-Host "manifest says version $version, url $url, asset $assetName"
+          if (-not $manifest.platforms.'windows-x86_64'.signature) { throw 'manifest has no signature' }
+
+          $target = Join-Path $env:RUNNER_TEMP $assetName
+          Copy-Item $exe.FullName $target -Force
+
+          $env:GH_TOKEN = $env:UPDATES_TOKEN
+          $tag = "v$version"
+          gh release view $tag --repo $env:FEED 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "release $tag already exists on $($env:FEED)" }
+          gh release create $tag --repo $env:FEED --title "A Whisper $version" --notes "A Whisper $version. The app updates itself from this release." $target $manifestPath
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          Write-Host "published $tag"
+          Write-Host "installer: https://github.com/$($env:FEED)/releases/download/$tag/$assetName"
+          Write-Host "manifest : https://github.com/$($env:FEED)/releases/latest/download/latest.json"
