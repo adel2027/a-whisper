@@ -1,0 +1,81 @@
+# Builds, installs and smoke-tests the Windows installer on GitHub's runner, so
+# the .exe that comes out has already been run once on real Windows.
+#
+# Actions -> "Build and smoke-test the Windows installer" -> Run workflow. The
+# installer and screenshots of the running app are attached to the finished run
+# as downloadable artifacts.
+#
+# The repository may hold the project source at its root, or this project's
+# source zip at the root; the first step detects which. All the work is in
+# scripts/ci-windows.ps1, which travels with the source.
+name: Build and smoke-test the Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+env:
+  SOURCE_ZIP: a-whisper-src.zip
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Locate the source tree
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path "src-tauri") {
+            $dir = "$env:GITHUB_WORKSPACE"
+          } elseif (Test-Path $env:SOURCE_ZIP) {
+            $dir = Join-Path $env:GITHUB_WORKSPACE "src"
+            Expand-Archive -Path $env:SOURCE_ZIP -DestinationPath $dir -Force
+          } else {
+            throw "Neither src-tauri/ nor $env:SOURCE_ZIP is in the repository"
+          }
+          if (-not (Test-Path (Join-Path $dir "src-tauri\Cargo.toml"))) { throw "No src-tauri/Cargo.toml under $dir" }
+          Write-Host "Source tree: $dir"
+          "BUILD_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache the Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          key: windows-x64
+
+      # ggml-vulkan compiles its shaders with glslc from the SDK.
+      - name: Install the Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+
+      - name: Build, install and smoke-test
+        shell: pwsh
+        run: pwsh -NoProfile -File "$env:BUILD_DIR\scripts\ci-windows.ps1"
+
+      - name: Upload the installer and the screenshots
+        uses: actions/upload-artifact@v7
+        with:
+          name: a-whisper-windows-x64
+          path: |
+            target/release/bundle/nsis/*.exe
+            ${{ env.BUILD_DIR }}/smoke/*.png
+          if-no-files-found: error
+          retention-days: 30
