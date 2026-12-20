@@ -1,15 +1,17 @@
 # Moves an already-built installer from this repo's Actions artifacts into the
-# public update feed, without rebuilding anything. Used to publish the 0.10.4
-# proof build so an installed copy can update itself to the next release.
+# public update feed, without rebuilding anything. When the artifact carries a
+# latest.json it is published with the installer; when it does not (an older
+# proof build), only the installer goes up and the feed's manifest arrives with
+# the next release.
 name: Publish artifact to feed
 
 on:
   workflow_dispatch:
     inputs:
       artifact:
-        description: 'Artifact name to publish (e.g. a-whisper-v2)'
+        description: 'Artifact name to publish (e.g. a-whisper-v1)'
         required: true
-        default: 'a-whisper-v2'
+        default: 'a-whisper-v1'
 
 permissions:
   contents: read
@@ -39,19 +41,27 @@ jobs:
           Invoke-WebRequest -Uri $art.archive_download_url -Headers $gh -OutFile $zip
           $dir = Join-Path $env:RUNNER_TEMP 'art'
           Expand-Archive -Path $zip -DestinationPath $dir -Force
-          Get-ChildItem $dir -Recurse | ForEach-Object { Write-Host "  $($_.FullName)" }
+          Get-ChildItem $dir -Recurse -File | ForEach-Object { Write-Host "  $($_.Name)" }
 
           $exe = Get-ChildItem $dir -Recurse -Filter '*setup*.exe' | Select-Object -First 1
           if (-not $exe) { throw 'no installer inside the artifact' }
-          $manifestPath = (Get-ChildItem $dir -Recurse -Filter 'latest.json' | Select-Object -First 1).FullName
-          if (-not $manifestPath) { throw 'no latest.json inside the artifact' }
+          $manifestPath = (Get-ChildItem $dir -Recurse -Filter 'latest.json' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
 
-          $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
-          $version = $manifest.version
-          $url = $manifest.platforms.'windows-x86_64'.url
-          $assetName = [System.IO.Path]::GetFileName(([uri]$url).AbsolutePath)
-          Write-Host "manifest says version $version, url $url, asset $assetName"
-          if (-not $manifest.platforms.'windows-x86_64'.signature) { throw 'manifest has no signature' }
+          if ($manifestPath) {
+            $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+            $version = $manifest.version
+            $assetName = [System.IO.Path]::GetFileName(([uri]$manifest.platforms.'windows-x86_64'.url).AbsolutePath)
+            if (-not $manifest.platforms.'windows-x86_64'.signature) { throw 'manifest has no signature' }
+            if ($exe.Name -notlike "*$version*") {
+              throw "refusing to publish: the installer is '$($exe.Name)' but the manifest says $version"
+            }
+            Write-Host "manifest: version $version, asset $assetName"
+          } else {
+            if ($exe.BaseName -notmatch '(\d+\.\d+\.\d+)') { throw "cannot read a version from '$($exe.Name)'" }
+            $version = $Matches[1]
+            $assetName = "A-Whisper_${version}_x64-setup.exe"
+            Write-Host "no manifest in the artifact; publishing installer only as $assetName"
+          }
 
           $target = Join-Path $env:RUNNER_TEMP $assetName
           Copy-Item $exe.FullName $target -Force
@@ -60,8 +70,9 @@ jobs:
           $tag = "v$version"
           gh release view $tag --repo $env:FEED 2>$null
           if ($LASTEXITCODE -eq 0) { throw "release $tag already exists on $($env:FEED)" }
-          gh release create $tag --repo $env:FEED --title "A Whisper $version" --notes "A Whisper $version. The app updates itself from this release." $target $manifestPath
+          $files = @($target)
+          if ($manifestPath) { $files += $manifestPath }
+          gh release create $tag --repo $env:FEED --title "A Whisper $version" --notes "A Whisper $version. The app updates itself from this release." @files
           if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
           Write-Host "published $tag"
           Write-Host "installer: https://github.com/$($env:FEED)/releases/download/$tag/$assetName"
-          Write-Host "manifest : https://github.com/$($env:FEED)/releases/latest/download/latest.json"
