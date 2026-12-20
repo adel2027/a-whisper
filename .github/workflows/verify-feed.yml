@@ -1,3 +1,7 @@
+# Proves the shipped app updates itself from the real public feed.
+#
+# The proof script lives in .github/scripts/verify-feed.ps1, committed straight
+# to the repo, so this workflow does not depend on how the source zip unpacks.
 name: Verify update from the public feed
 
 on:
@@ -12,37 +16,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - name: Check out
-        uses: actions/checkout@v4
-
-      - name: Unpack the source and find the proof script
-        shell: pwsh
-        run: |
-          $zip = Get-ChildItem -Filter '*.zip' | Select-Object -First 1
-          if (-not $zip) { throw 'no source zip in the repo' }
-          Write-Host "zip: $($zip.Name) $([math]::Round($zip.Length/1MB,2)) MB"
-          Expand-Archive -Path $zip.FullName -DestinationPath "$env:GITHUB_WORKSPACE\src" -Force
-          $script = Get-ChildItem "$env:GITHUB_WORKSPACE\src" -Recurse -Filter 'verify-feed.ps1' -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-          if (-not $script) {
-            $top = (Get-ChildItem "$env:GITHUB_WORKSPACE\src" -Force | Select-Object -ExpandProperty Name) -join ', '
-            $sc = (Get-ChildItem "$env:GITHUB_WORKSPACE\src\scripts" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name) -join ', '
-            throw "verify-feed.ps1 is not inside the source zip. Top level: $top. scripts: $sc"
-          }
-          $root = $script.Directory.Parent.FullName
-          Write-Host "SRC=$root"
-          Write-Host "script=$($script.FullName)"
-          Write-Output "SRC=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Output "PROOF=$($script.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - uses: actions/checkout@v4
 
       - name: Install the old build, watch it update itself, publish the captures
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPDATES_TOKEN: ${{ secrets.UPDATES_TOKEN }}
-        run: |
-          Set-Location "$env:SRC"
-          pwsh -NoProfile -File "$env:PROOF"
+        run: pwsh -NoProfile -File .github/scripts/verify-feed.ps1
 
       - name: Keep the captures on the run
         if: always()
