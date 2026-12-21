@@ -33,3 +33,10 @@ below are the ones that held up under review.
 - Transcripts, `history.db` and recorded WAVs are unencrypted on disk. That is the app's design;
   an opt-in encrypted store is tracked separately.
 - The installer and the exe are unsigned. Code signing needs a certificate, not a code change.
+- The CLI flags (`--toggle-transcription` and friends) are accepted from any local process running as
+  the same user, so another program can start a recording. The audio still lands in the user's own
+  recordings folder and nothing is exfiltrated, but the trigger should be restricted to the app's own
+  session. Not changed here: it is a design change to how the single-instance channel is trusted.
+- `latest.json` on the public feed is not itself signed. The installer it points at is, and the app
+  verifies that signature against the embedded public key, so a tampered manifest can only fail the
+  update, it cannot install anything.
