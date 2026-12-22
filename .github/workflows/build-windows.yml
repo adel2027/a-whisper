@@ -89,6 +89,8 @@ jobs:
         run: pwsh -NoProfile -File "$env:BUILD_DIR\scripts\publish-update.ps1"
 
       - name: Upload the installer and the screenshots
+        # Always: a failed smoke test is exactly when its screenshots matter.
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: a-whisper-windows-x64
