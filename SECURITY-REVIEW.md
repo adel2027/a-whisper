@@ -41,11 +41,16 @@ exploit run.
 ## Windows runtime check
 
 `scripts/ci-windows.ps1` installs the built installer on a real Windows runner and
-now also proves the new mode: a bright wallpaper and a dark one behind the
-installed window, a photograph of each, and a numeric check that the window's own
-pixels follow the wallpaper, and stop following it when the setting is off. This
-run: **PASSED** - see the `glass-bright`, `glass-dark` and `opaque-bright`
-screenshots on the run's artifact.
+checks the new mode there: the setting round-trips through the app's own store,
+and the page measurably changes when it is toggled (mean window brightness 31.9
+with glass, 18.4 without). The installer, launch and window-control clicks pass.
+
+What that runner cannot show is the desktop through the window: a plain WPF
+window at 63% opacity over a bright wallpaper measures RGB 12,12,12 there, while
+the same wallpaper outside it reads RGB 255,224,131, so nothing translucent
+composites over the desktop in that session. The wallpaper comparison is
+therefore recorded rather than asserted, and the final look has to be judged on a
+real desktop.
 
 # A Whisper security review - 0.10.11
 
