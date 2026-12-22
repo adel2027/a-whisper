@@ -1,0 +1,82 @@
+# Throwaway probe: can a window on this runner show the desktop through its own
+# pixels at all? It opens a plain WPF window that is 63% opaque black over a
+# bright wallpaper and measures what lands on screen. No build, runs in ~2 min.
+name: Glass probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Probe window transparency on this runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName PresentationFramework
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Probe {
+            [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern int SystemParametersInfo(int a, int p, string v, int f);
+            [DllImport("dwmapi.dll")] public static extern int DwmIsCompositionEnabled(out bool enabled);
+          }
+          "@
+
+          $out = Join-Path $env:GITHUB_WORKSPACE 'probe'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          # A bright wallpaper, so a translucent window cannot be confused with a dark one.
+          $bmp = New-Object System.Drawing.Bitmap 1600, 1000
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $b = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 255, 226, 130))
+          $g.FillRectangle($b, 0, 0, 1600, 1000)
+          $g.Dispose(); $b.Dispose()
+          $wall = Join-Path $out 'wall.bmp'
+          $bmp.Save($wall, [System.Drawing.Imaging.ImageFormat]::Bmp); $bmp.Dispose()
+          [void][Probe]::SystemParametersInfo(20, 0, $wall, 3)
+          Start-Sleep -Seconds 3
+
+          $composition = $false
+          [void][Probe]::DwmIsCompositionEnabled([ref]$composition)
+          Write-Host "dwm composition: $composition"
+
+          # 63% opaque black: if the desktop shows through, the sampled pixel is
+          # roughly 37% of the wallpaper (bright); if nothing composites, it is
+          # near black or a flat grey.
+          $win = New-Object System.Windows.Window
+          $win.WindowStyle = 'None'
+          $win.AllowsTransparency = $true
+          $win.Background = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.Color]::FromArgb(160, 0, 0, 0))
+          $win.Left = 120; $win.Top = 120; $win.Width = 500; $win.Height = 320
+          $win.Show()
+          Start-Sleep -Seconds 3
+
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+          $sg = [System.Drawing.Graphics]::FromImage($shot)
+          $sg.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $sg.Dispose()
+          $shot.Save((Join-Path $out 'probe-desktop.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+          $outside = $shot.GetPixel(5, 5)
+          $inside = $shot.GetPixel(370, 280)
+          Write-Host "wallpaper pixel: R$($outside.R) G$($outside.G) B$($outside.B)"
+          Write-Host "through the translucent window: R$($inside.R) G$($inside.G) B$($inside.B)"
+          $shot.Dispose()
+          $win.Close()
+
+          if ($inside.R -gt 40) {
+            Write-Host 'PROBE RESULT: this runner composites a translucent window over the desktop'
+          } else {
+            Write-Host 'PROBE RESULT: this runner does NOT composite the desktop through a translucent window'
+          }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: glass-probe
+          path: probe/*.png
