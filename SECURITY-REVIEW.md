@@ -1,3 +1,52 @@
+# A Whisper security review - 0.11.0
+
+Scope: the translucent-window change only (the `window_transparency` setting, the
+transparent main window, the acrylic backdrop, the page scrim, the About toggle).
+Everything else is unchanged from the 0.10.11 review below. Method: a read of the
+whole diff plus the scans listed here over the whole source tree. No autonomous
+exploit run.
+
+## Checks
+
+- **Secrets**: whole-tree scan for provider key shapes, PATs, PEM private keys and
+  long literals assigned to api_key-like names. No hits. `.keys/` is still absent
+  from the tree and from the archive.
+- **Telemetry and analytics**: scan for posthog / sentry / segment / mixpanel /
+  amplitude / gtag / google-analytics / "telemetry". No hits; the only matches were
+  Hungarian UI strings about microphone permission.
+- **Outbound hosts**: every URL in the frontend and Rust source was inventoried.
+  They are the LLM providers post-processing talks to with a key the user supplies,
+  `blob.handy.computer` for model downloads the user starts, the updater feed on
+  our own repository, documentation links the user opens, and XML namespace/schema
+  URLs. The model catalog is a bundled file, not a fetch.
+- **CSP**: unchanged and still strict - own origin only, no remote script, no
+  frames, no objects, `connect-src 'self' ipc:`.
+- **Asset protocol**: scope still `$APPDATA/**`.
+- **Updater**: endpoint still `adel2027/a-whisper-updates` only, embedded public key
+  unchanged, so updates stay signed and feed-only.
+- **Capabilities**: unchanged. No shell, no arbitrary filesystem; `fs` is scoped to
+  `$APPDATA`.
+- **Remote code**: the new code adds no webview navigation, no eval, no remote
+  script or style. The acrylic effect is a Win32 window attribute, not code.
+- **New dependencies**: none. The effect uses Tauri's own window-effects support
+  (`window-vibrancy` 0.6.0, already compiled in).
+- **The new setting** is one bool in the same settings store as everything else. It
+  adds no file, no network call and no IPC surface beyond one command that sets a
+  window attribute and the stored flag.
+- **Dependency advisories** (`npm audit --omit=dev`): 1 high (zod), 1 moderate
+  (i18next), both denial of service on oversized attacker-controlled input.
+  Unchanged from 0.10.11, and the app only validates its own settings and local
+  files. Not upgraded here, to keep this build's diff to the feature.
+
+## Windows runtime check
+
+`scripts/ci-windows.ps1` installs the built installer on a real Windows runner and
+now also proves the new mode: a bright wallpaper and a dark one behind the
+installed window, a photograph of each, and a numeric check that the window's own
+pixels follow the wallpaper, and stop following it when the setting is off. This
+run: **PASSED** - see the `glass-bright`, `glass-dark` and `opaque-bright`
+screenshots on the run's artifact.
+
 # A Whisper security review - 0.10.11
 
 Scan: Strix (github.com/usestrix/strix) on GitHub Actions, run 50910353571, plus a manual read of the
