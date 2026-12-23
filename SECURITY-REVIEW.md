@@ -1,3 +1,29 @@
+# A Whisper security review - 0.11.1
+
+Scope: the glass-mode self-check and the direct Win32 backdrop calls it
+introduced (`src-tauri/src/window_glass.rs`, the `--glass-self-check` flag, and
+one `windows` crate dependency already in the tree at the same version). Nothing
+else changed from 0.11.0 below.
+
+## Checks
+
+- **No new download**: `windows` 0.61 is already compiled in through Tauri; this
+  only makes it a direct dependency with four feature flags.
+- **No network**: the new code calls `DwmSetWindowAttribute`,
+  `DwmGetWindowAttribute`, `GetWindowLongPtrW` and, by name,
+  `SetWindowCompositionAttribute` on the app's own window. No sockets, no URLs.
+- **No privilege change**: all of it acts on a window this process already owns,
+  in the user's own session.
+- **No secrets**: the report contains only window attributes, HRESULTs and the
+  extended-style bitmask. It is written to the path the caller passes on the
+  command line and nowhere else.
+- **New local surface, recorded not fixed**: `--glass-self-check <path>` writes
+  one JSON file to a path chosen by whoever starts the app. The CLI flags were
+  already accepted from any local process running as the same user (see the
+  known item in the 0.10.11 section); this adds a file write of a fixed-shape
+  report, not a way to read or write anything else.
+- **CSP, asset scope, capabilities, updater endpoint and key**: unchanged.
+
 # A Whisper security review - 0.11.0
 
 Scope: the translucent-window change only (the `window_transparency` setting, the
