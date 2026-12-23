@@ -170,5 +170,6 @@ jobs:
             target/release/bundle/nsis/*.exe
             target/release/bundle/nsis/*.sig
             ${{ env.BUILD_DIR }}/smoke/*.png
+            ${{ env.BUILD_DIR }}/smoke/frames/*.png
           if-no-files-found: error
           retention-days: 30
