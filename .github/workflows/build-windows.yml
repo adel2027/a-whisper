@@ -69,6 +69,18 @@ jobs:
           version: 1.4.309.0
           cache: true
 
+      # ggml-vulkan needs the SPIRV-Headers CMake package, which the SDK does
+      # not expose; scripts/ci-windows.ps1 installs it the same way.
+      - name: SPIRV-Headers for the Vulkan build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          vcpkg install spirv-headers:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg install spirv-headers failed' }
+          $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -replace '\\', '/'
+          $env:CMAKE_PREFIX_PATH = if ($env:CMAKE_PREFIX_PATH) { "$prefix;$env:CMAKE_PREFIX_PATH" } else { $prefix }
+          "CMAKE_PREFIX_PATH=$env:CMAKE_PREFIX_PATH" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: cargo check
         shell: pwsh
         run: |
