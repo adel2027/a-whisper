@@ -25,7 +25,67 @@ env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
 jobs:
+  # A cheap compile gate in front of the build: a Rust error costs three
+  # minutes here instead of a full installer build, and the installer is never
+  # built from a tree that does not compile.
+  windows-check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Locate the source tree
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path "src-tauri") {
+            $dir = "$env:GITHUB_WORKSPACE"
+          } elseif (Test-Path $env:SOURCE_ZIP) {
+            $dir = Join-Path $env:GITHUB_WORKSPACE "src"
+            Expand-Archive -Path $env:SOURCE_ZIP -DestinationPath $dir -Force
+          } else {
+            throw "Neither src-tauri/ nor $env:SOURCE_ZIP is in the repository"
+          }
+          if (-not (Test-Path (Join-Path $dir "src-tauri\Cargo.toml"))) { throw "No src-tauri/Cargo.toml under $dir" }
+          "BUILD_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+
+      - name: Cache the Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+          key: windows-check
+
+      # ggml-vulkan compiles its shaders with glslc from the SDK.
+      - name: Install the Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+
+      - name: cargo check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Location (Join-Path $env:BUILD_DIR 'src-tauri')
+          cargo check --all-targets
+
+      - name: clippy
+        # Reported, not fatal: the gate above is about compiling.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Set-Location (Join-Path $env:BUILD_DIR 'src-tauri')
+          cargo clippy --all-targets
+
   windows-x64:
+    needs: windows-check
     runs-on: windows-latest
     timeout-minutes: 120
 
