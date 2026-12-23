@@ -1,3 +1,24 @@
+# A Whisper security review - 0.13.3
+
+Scope: the recording bar's ink stroke (`src/overlay/InkStroke.tsx`), the A Record
+mark replacing the dot in `RecordingOverlay.tsx`, the stop square replacing the
+cancel X, the removal of the glass-mode page scrim and its toggle, and the
+Updates block on About.
+
+- **No new download, no network, no new dependency**: the stroke is a 2D canvas
+  drawn from the levels the audio manager already emits ~30 times a second; the
+  Updates block reuses the updater plugin and `update_checks_enabled` that were
+  already in the tree.
+- **New local surface, screenshot-only**: `A_WHISPER_LEVEL_DEMO` makes
+  `overlay::start_level_demo` show the overlay and emit synthetic `mic-level`
+  events, so the bar can be photographed on a machine with no microphone. It is
+  read once at startup, does nothing unless the variable is set, touches no file
+  and no network, and grants nothing a local process did not already have (it can
+  launch the app with any environment).
+- **Removed surface**: the page scrim, `applyTransparency` and the About/Advanced
+  toggle are gone; the window was already created opaque.
+- **CSP, asset scope, capabilities, updater endpoint and key**: unchanged.
+
 # A Whisper security review - 0.11.1
 
 Scope: the glass-mode self-check and the direct Win32 backdrop calls it
