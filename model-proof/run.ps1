@@ -16,8 +16,8 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $Exe)) { throw "exe not found: $Exe" }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$arWav = Join-Path $here 'model-proof/ar-sample.wav'
-$enWav = Join-Path $here 'model-proof/en-sample.wav'
+$arWav = Join-Path $here 'ar-sample.wav'
+$enWav = Join-Path $here 'en-sample.wav'
 foreach ($f in @($arWav, $enWav)) { if (-not (Test-Path $f)) { throw "fixture missing: $f" } }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 
