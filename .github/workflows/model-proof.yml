@@ -1,0 +1,78 @@
+# Proves models on real Windows before any of them is listed as verified.
+#
+# Installs the installer from a finished build, then for each model id: download
+# it through the app's own path, transcribe a fixed Arabic clip and a fixed
+# English clip three times, and check the text's script and the speed. A model
+# that fails is not offered in the catalogue.
+#
+# The clips live in model-proof/: 16 kHz mono PCM, one Egyptian-Arabic sentence
+# and one English sentence, both from freely licensed recordings.
+name: Model proof
+
+on:
+  workflow_dispatch:
+    inputs:
+      models:
+        description: 'Comma-separated model ids to prove'
+        required: false
+        default: 'cohere-transcribe-2.0,cohere-transcribe-2.0-nano,Qwen3-ASR-1.7B,whisper-large-v3-turbo'
+      source_run:
+        description: 'Build run id whose installer to test (empty = latest green build on v133)'
+        required: false
+        default: ''
+
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 150
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Resolve the build to test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $run = "${{ inputs.source_run }}"
+          if (-not $run) {
+            $json = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/build-windows.yml/runs?branch=v133&status=success&per_page=1"
+            $run = ($json | ConvertFrom-Json).workflow_runs[0].id
+          }
+          if (-not $run) { throw 'no green build found to test' }
+          "RUN_ID=$run" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "testing the installer from build $run"
+
+      - name: Fetch its installer
+        uses: actions/download-artifact@v4
+        with:
+          name: a-whisper-windows-x64
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifact
+
+      - name: Install it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem -Path artifact -Recurse -Filter '*setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'no setup.exe in the artifact' }
+          Write-Host "installer: $($setup.FullName) ($([math]::Round($setup.Length / 1MB, 1)) MB)"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'A Whisper\a-whisper.exe'
+          if (-not (Test-Path $exe)) { throw "installed exe not found at $exe" }
+          & $exe --list-models | Select-Object -First 5
+
+      - name: Prove the models
+        shell: pwsh
+        run: pwsh -NoProfile -File model-proof/run.ps1 -Models "${{ inputs.models }}" -Out model-proof-out
+
+      - name: Keep the numbers
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: model-proof
+          path: model-proof-out
+          if-no-files-found: warn
