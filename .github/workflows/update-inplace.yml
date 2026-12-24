@@ -1,0 +1,35 @@
+# Proves the in-app updater the way the user lives it: install the previous
+# release from the public release page, let that copy find the new version on
+# the public feed, install it in place, and come back up running it. Nothing is
+# downloaded by hand and no link is handed over; the version on disk has to
+# change for the job to pass.
+name: Update in place
+
+on:
+  workflow_dispatch:
+    inputs:
+      old_version:
+        description: 'Version to install first (the one the user has)'
+        required: false
+        default: '0.13.13'
+      new_version:
+        description: 'Version it should update itself to (must be live on the feed)'
+        required: false
+        default: '0.13.14'
+
+jobs:
+  proof:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Prove the update
+        shell: pwsh
+        run: pwsh -NoProfile -File update-inplace/proof.ps1 -OldVersion "${{ inputs.old_version }}" -NewVersion "${{ inputs.new_version }}" -Out update-proof
+      - name: Keep the photographs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: update-proof
+          path: update-proof
+          if-no-files-found: warn
